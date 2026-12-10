@@ -1,0 +1,14 @@
+[package]
+name = "fault-harness"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "Deterministic crash and recovery campaigns for infrastructure workers."
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/resplix/fault-harness"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+wal_rs = { package = "resplix-wal-rs", version = "=0.1.0" }
