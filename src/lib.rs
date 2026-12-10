@@ -6,6 +6,8 @@ mod faults;
 mod oracle;
 mod supervisor;
 
+pub mod proxy;
+
 #[doc(hidden)]
 pub mod worker;
 
