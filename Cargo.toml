@@ -11,4 +11,5 @@ repository = "https://github.com/resplix/fault-harness"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 wal_rs = { package = "resplix-wal-rs", version = "=0.1.0" }
