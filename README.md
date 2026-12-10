@@ -22,6 +22,16 @@ nonzero when a worker, timeout, or recovery invariant fails.
 Use `--timeout-ms N` to set the per-step timeout or `--worker PATH` to
 run another WAL implementation. See the [scenarios and worker protocol](docs/fault-scenarios.md).
 
+## Test a TCP interruption
+
+The Rust library exposes `fault_harness::proxy::TcpProxy`. Start it with the source's socket address and point the test client at `proxy.local_addr()`. Both forwarding directions use the same loopback listener.
+
+Call `proxy.set_available(false).await` to close active tunnels and close new sockets on accept without dialing the source. Call `proxy.set_available(true).await` to let the client reconnect. The outage applies to clients routed through the proxy. Call `proxy.shutdown().await` to stop the relay and close active tunnels.
+
+```sh
+cargo test --locked --test proxy
+```
+
 ## Motivation
 
 Infrastructure reliability cannot be established through successful execution alone.
@@ -173,7 +183,7 @@ The harness will test:
 
 ## Development status
 
-The deterministic WAL process-crash campaign is implemented. Network proxying, randomized campaigns, and system-level fault drivers are planned.
+The deterministic WAL process-crash campaign is implemented. The TCP proxy supports connection interruption and restoration. Latency, traffic stalls, randomized campaigns, and system-level fault drivers are planned.
 
 ## License
 
