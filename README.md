@@ -7,6 +7,21 @@
 
 It treats target applications as black-box processes and subjects them to deterministic and randomized failure scenarios.
 
+## Run the WAL crash campaign
+
+```sh
+cargo run --locked -- wal-crash
+```
+
+This runs the published Rust WAL through seven cases using disposable
+directories and real child-process kills. It verifies the durable prefix
+after restart, repairs incomplete active tails, and checks that committed
+corruption fails closed. The command prints a JSON report. It exits
+nonzero when a worker, timeout, or recovery invariant fails.
+
+Use `--timeout-ms N` to set the per-step timeout or `--worker PATH` to
+run another WAL implementation. See the [scenarios and worker protocol](docs/fault-scenarios.md).
+
 ## Motivation
 
 Infrastructure reliability cannot be established through successful execution alone.
@@ -158,7 +173,7 @@ The harness will test:
 
 ## Development status
 
-Early development. Network proxying, failure scheduling, process supervision, and invariant verification are planned implementation areas.
+The deterministic WAL process-crash campaign is implemented. Network proxying, randomized campaigns, and system-level fault drivers are planned.
 
 ## License
 
