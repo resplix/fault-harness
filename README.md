@@ -32,6 +32,8 @@ Call `proxy.set_available(false).await` to close active tunnels and close new so
 cargo test --locked --test proxy
 ```
 
+Process-level campaigns can run `fault_harness::proxy::run_stdio(upstream)` from a small Rust test helper. It prints its loopback address and reads `down`, `up`, and `quit` from standard input. Add the published `fault-harness` crate as a dev-dependency to build such a helper from a standalone checkout.
+
 ## Motivation
 
 Infrastructure reliability cannot be established through successful execution alone.
