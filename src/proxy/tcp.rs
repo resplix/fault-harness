@@ -154,7 +154,11 @@ async fn forward(client: TcpStream, upstream: SocketAddr, delay_us: Arc<AtomicU6
     }
 }
 
-async fn copy_with_delay<R, W>(reader: &mut R, writer: &mut W, delay_us: &AtomicU64) -> io::Result<()>
+async fn copy_with_delay<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    delay_us: &AtomicU64,
+) -> io::Result<()>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
