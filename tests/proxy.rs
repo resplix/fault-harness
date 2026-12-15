@@ -36,6 +36,12 @@ async fn disconnect_closes_active_tunnels_and_reconnects_after_restoration() -> 
         let (mut recovered_source, _) = source.accept().await?;
         exchange(&mut recovered, &mut recovered_source).await?;
 
+        proxy.set_delay(Duration::from_millis(25)).await?;
+        let started = tokio::time::Instant::now();
+        exchange(&mut recovered, &mut recovered_source).await?;
+        assert!(started.elapsed() >= Duration::from_millis(40));
+        proxy.set_delay(Duration::ZERO).await?;
+
         let address = proxy.local_addr();
         proxy.shutdown().await?;
         assert_closed(&mut recovered).await?;

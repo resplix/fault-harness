@@ -1,19 +1,24 @@
 use std::{
     io,
     net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use tokio::{
-    io::copy_bidirectional,
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 const MAX_CONNECTIONS: usize = 128;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const RELAY_BUFFER_BYTES: usize = 16 * 1024;
 
 /// A TCP relay listening on a fresh IPv4 loopback port.
 ///
@@ -21,13 +26,19 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// and closes new client sockets on accept, without dialing the upstream.
 pub struct TcpProxy {
     address: SocketAddr,
-    commands: mpsc::Sender<Availability>,
+    commands: mpsc::Sender<Command>,
     relay: JoinHandle<io::Result<()>>,
 }
 
-struct Availability {
-    available: bool,
-    applied: oneshot::Sender<()>,
+enum Command {
+    SetAvailable {
+        available: bool,
+        applied: oneshot::Sender<()>,
+    },
+    SetDelay {
+        delay: Duration,
+        applied: oneshot::Sender<()>,
+    },
 }
 
 impl TcpProxy {
@@ -37,7 +48,7 @@ impl TcpProxy {
     pub async fn start(upstream: SocketAddr) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
-        let (commands, requests) = mpsc::channel(1);
+        let (commands, requests) = mpsc::channel(4);
         let relay = tokio::spawn(relay(listener, upstream, requests));
         Ok(Self {
             address,
@@ -59,7 +70,18 @@ impl TcpProxy {
     pub async fn set_available(&self, available: bool) -> io::Result<()> {
         let (applied, ack) = oneshot::channel();
         self.commands
-            .send(Availability { available, applied })
+            .send(Command::SetAvailable { available, applied })
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "TCP proxy stopped"))?;
+        ack.await
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "TCP proxy stopped"))
+    }
+
+    /// Sets per-chunk forwarding latency applied to active and future tunnels.
+    pub async fn set_delay(&self, delay: Duration) -> io::Result<()> {
+        let (applied, ack) = oneshot::channel();
+        self.commands
+            .send(Command::SetDelay { delay, applied })
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "TCP proxy stopped"))?;
         ack.await
@@ -76,9 +98,10 @@ impl TcpProxy {
 async fn relay(
     listener: TcpListener,
     upstream: SocketAddr,
-    mut requests: mpsc::Receiver<Availability>,
+    mut requests: mpsc::Receiver<Command>,
 ) -> io::Result<()> {
     let mut available = true;
+    let delay_us = Arc::new(AtomicU64::new(0));
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -86,17 +109,27 @@ async fn relay(
             biased;
             request = requests.recv() => {
                 let Some(request) = request else { break };
-                available = request.available;
-                if !available {
-                    connections.shutdown().await;
+                match request {
+                    Command::SetAvailable { available: next, applied } => {
+                        available = next;
+                        if !available {
+                            connections.shutdown().await;
+                        }
+                        let _ = applied.send(());
+                    }
+                    Command::SetDelay { delay, applied } => {
+                        let micros = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
+                        delay_us.store(micros, Ordering::Relaxed);
+                        let _ = applied.send(());
+                    }
                 }
-                let _ = request.applied.send(());
             }
             _ = connections.join_next(), if !connections.is_empty() => {}
             result = listener.accept() => {
                 let (client, _) = result?;
+                while connections.try_join_next().is_some() {}
                 if available && connections.len() < MAX_CONNECTIONS {
-                    connections.spawn(forward(client, upstream));
+                    connections.spawn(forward(client, upstream, Arc::clone(&delay_us)));
                 }
             }
         }
@@ -106,9 +139,37 @@ async fn relay(
     Ok(())
 }
 
-async fn forward(mut client: TcpStream, upstream: SocketAddr) {
-    if let Ok(Ok(mut server)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(upstream)).await {
-        // EOF and I/O errors only end this connection. Other tunnels keep running.
-        let _ = copy_bidirectional(&mut client, &mut server).await;
+async fn forward(client: TcpStream, upstream: SocketAddr, delay_us: Arc<AtomicU64>) {
+    let connect_delay = Duration::from_micros(delay_us.load(Ordering::Relaxed));
+    if !connect_delay.is_zero() {
+        sleep(connect_delay).await;
+    }
+    if let Ok(Ok(server)) = timeout(CONNECT_TIMEOUT, TcpStream::connect(upstream)).await {
+        let (mut client_read, mut client_write) = client.into_split();
+        let (mut server_read, mut server_write) = server.into_split();
+        let _ = tokio::join!(
+            copy_with_delay(&mut client_read, &mut server_write, &delay_us),
+            copy_with_delay(&mut server_read, &mut client_write, &delay_us),
+        );
+    }
+}
+
+async fn copy_with_delay<R, W>(reader: &mut R, writer: &mut W, delay_us: &AtomicU64) -> io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; RELAY_BUFFER_BYTES];
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            let _ = writer.shutdown().await;
+            return Ok(());
+        }
+        let delay = Duration::from_micros(delay_us.load(Ordering::Relaxed));
+        if !delay.is_zero() {
+            sleep(delay).await;
+        }
+        writer.write_all(&buf[..n]).await?;
     }
 }

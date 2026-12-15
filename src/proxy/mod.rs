@@ -7,11 +7,12 @@ pub use tcp::TcpProxy;
 use std::{
     io::{self, Write},
     net::SocketAddr,
+    time::Duration,
 };
 
 /// Serve a loopback proxy under a line-oriented process supervisor.
-/// Prints the listener address, then accepts `down`, `up`, or `quit` on stdin.
-/// Availability changes return an `applied` acknowledgement on stdout.
+/// Prints the listener address, then accepts `down`, `up`, `delay <ms>`, or `quit` on stdin.
+/// Availability and delay changes return an `applied` acknowledgement on stdout.
 pub async fn run_stdio(upstream: SocketAddr) -> io::Result<()> {
     let proxy = TcpProxy::start(upstream).await?;
     emit(&proxy.local_addr().to_string())?;
@@ -21,11 +22,21 @@ pub async fn run_stdio(upstream: SocketAddr) -> io::Result<()> {
             io::stdin().read_line(&mut line).map(|_| line)
         })
         .await??;
-        match line.trim() {
-            "down" => proxy.set_available(false).await?,
-            "up" => proxy.set_available(true).await?,
-            "" | "quit" => break,
-            _ => return Err(io::Error::other("expected down, up, or quit")),
+        let trimmed = line.trim();
+        if trimmed == "down" {
+            proxy.set_available(false).await?;
+        } else if trimmed == "up" {
+            proxy.set_available(true).await?;
+        } else if let Some(millis) = trimmed.strip_prefix("delay ") {
+            let ms = millis
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| io::Error::other("expected delay <ms>"))?;
+            proxy.set_delay(Duration::from_millis(ms)).await?;
+        } else if trimmed.is_empty() || trimmed == "quit" {
+            break;
+        } else {
+            return Err(io::Error::other("expected down, up, delay <ms>, or quit"));
         }
         emit("applied")?;
     }
