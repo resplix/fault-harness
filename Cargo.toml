@@ -1,6 +1,6 @@
 [package]
 name = "fault-harness"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.97.1"
 description = "Deterministic crash and recovery campaigns for infrastructure workers."
